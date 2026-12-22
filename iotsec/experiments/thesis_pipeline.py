@@ -185,6 +185,34 @@ class ThesisPipeline:
         self.a["classifier_table"] = pd.read_csv(f)
         return self.a["classifier_table"]
 
+    # -------------------------------------------------------------- figures (visual examples)
+    def visualize(self, strategy: str = "attack_flow", episode: int | None = None, gif: bool = True):
+        """Partition map + SIR snapshots (+ GIF) for one episode. Saved to results/figures/."""
+        from ..viz.sir_network import animate, pick_episode, plot_partitions, plot_snapshots
+        self._req("states", "local_sir")
+        g, P = self.a["graph"], self.a["P"]
+        si = self.a["strategies"].index(strategy)
+        ep = pick_episode(self.a["states"][si]) if episode is None else int(episode)
+        inf = pd.read_csv(self.p("sir", "infection_log.csv"))
+        inf = inf[(inf.strategy == strategy) & (inf.episode == ep)]
+        seeds = np.load(self.p("sir", "states.npz"))["seeds"][si, ep]
+        seeds = seeds[seeds >= 0]
+        out = self.p("results", "figures")
+        out.mkdir(parents=True, exist_ok=True)
+        figs = {"partitions": plot_partitions(g, P),
+                "sir_snapshots": plot_snapshots(g, P, self.a["states"][si, ep], inf, seeds=seeds,
+                                                title=f"Local SIR per cluster - seed strategy '{strategy}', episode {ep}")}
+        for name, fig in figs.items():
+            fig.savefig(out / f"{name}_{strategy}_ep{ep}.png" if name != "partitions" else out / "partitions.png",
+                        dpi=150, bbox_inches="tight")
+        anim = None
+        if gif:
+            anim = animate(g, P, self.a["states"][si, ep], inf, seeds=seeds,
+                           title=f"Local SIR - '{strategy}', episode {ep}")
+            anim.save(out / f"sir_{strategy}_ep{ep}.gif", writer="pillow", dpi=90)
+        self.log(f"[visualize] {strategy} episode {ep}: figures in {out}")
+        return figs, anim
+
     def run(self, stages=None):
         for s in stages or STAGES:
             t0 = time.time()
