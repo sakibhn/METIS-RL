@@ -1,0 +1,126 @@
+# PARKED - config of the extended (gateway / budget / DDQN) design. Thesis runs use configs/thesis.yaml.
+# Default experiment configuration. Every value here can be overridden from the CLI
+# (scripts/run.py --set key.sub=value) or from METIS-RL.ipynb (cfg overrides dict).
+# Nothing in the code assumes the 5% subset: files, nodes, k and partitions come from data + this file.
+
+seed: 0
+
+paths:
+  raw_dir: "E:/BoT-Iot 5%/BoT-Iot 5%"   # folder with the flow files (Colab: /content/drive/MyDrive/METIS-RL/data/raw)
+  work_dir: "runs/default"              # all cached artifacts + results go here
+  ingest_dir: null                      # shared cache for the (slow) ingest pass; null = <work_dir>/ingest
+
+data:
+  format: csv            # csv | parquet   (input files; parquet supported for later)
+  file_glob: "*.csv"     # full BoT-IoT: "UNSW_2018_IoT_Botnet_Dataset_*.csv"
+  schema: auto           # auto | botiot_5pct | botiot_full  (auto = detect header / column count)
+  chunksize: 500000      # rows per chunk while streaming
+  max_rows: null         # debug cap; null = read everything
+  pool_size_attack: 50000  # reservoir sample of attack flows kept for the emission model
+  pool_size_normal: 50000  # reservoir sample of normal flows (BoT-IoT 5% only has ~477)
+  scan_ports: [22, 23, 2323, 7547]   # "scan/telnet" ports used for share features
+
+graph:
+  topology: auto         # dataset | overlay | auto  (auto: overlay if |V| < min_nodes or graph is hub+leaves)
+  min_nodes: 200
+  overlay:
+    model: barabasi_albert   # barabasi_albert | powerlaw_cluster
+    n: 500
+    m: 2
+    p_triangle: 0.3          # powerlaw_cluster only
+    p_bidirectional: 0.6     # prob. an undirected overlay link carries flows in both directions
+  weight_scale: 100          # Eq. 3.4: w = max(1, round(scale * ln(1+F)))
+
+partition:
+  method: metis          # metis | random | subnet   (sensitivity arms)
+  backend: auto          # auto | pymetis | fallback  (fallback = pure-python multilevel-free k-way + FM refinement)
+  k: auto                # int, or auto = clip(round(|V| / target_part_size), k_min, k_max)
+  target_part_size: 60
+  k_min: 2
+  k_max: 64
+  k_sweep: [2, 3, 4, 6, 8, 12, 16]
+  ufactor: 30            # METIS imbalance tolerance (1.030)
+  subnet_prefix: 24
+
+epidemic:
+  mode: global           # global (validity rule 1) | cluster_isolated (old baseline: cut edges dropped)
+  model: SIR             # SIR | SIS
+  gamma: 0.2             # recovery prob per step
+  beta: auto             # float, or auto -> chosen so mean T_uv = t_mult * T_c
+  t_mult: 2.0
+  t_mult_sweep: [1.5, 2.0, 3.0]
+  gamma_sweep: [0.1, 0.2, 0.3]
+  steps: 20
+  warmup_steps: 5        # all-susceptible steps before seeding: Tier-0 baselines + normal profiles
+  n_seeds: 1             # initially infected nodes
+  seed_strategy: mixed   # attack_flow | out_degree | random | mixed (mixed = random strategy per episode)
+
+emission:
+  base_rate: 4.0         # mean flows per node per step (scaled by node's log out-volume)
+  min_rate: 0.5
+  max_rate: 20.0
+  attack_rate_mult: 2.0  # infected nodes emit this many times more flows
+  attack_fraction: 0.6   # fraction of an infected node's flows drawn from the attack pool (rest stay normal)
+  scan_prob: 0.3         # fraction of an infected node's flows sent to random hosts (scanning)
+
+tier0:
+  ewma_alpha: 0.5
+  z_clip: 10.0
+
+tier1:
+  hidden: 32
+  epochs: 40
+  lr: 0.003
+  batch_graphs: 32
+  train_episodes: 120    # simulated episodes for GNN training (split 60/20/20 by episode)
+  quantize_int8: true
+
+boundary:
+  hidden: 64
+  epochs: 40
+  lr: 0.003
+  bytes_per_message: 132  # 32 float32 embedding + 1 belief = 132 bytes
+
+env:
+  rho: 0.3               # rate-limit multiplier
+  budget_mode: frac      # frac | ms  (ms: budget_frac / sweep values are CPU-ms per gateway per window)
+  budget_frac: 0.01      # budget per gateway = tier0 + budget_frac * (tier1 + n_g * tier2 + |E_B,g| * boundary)
+  # measured costs: Tier 2 (~ms/device) dominates the full-analysis cost, so the binding range is small fractions
+  budget_frac_sweep: [0.002, 0.005, 0.01, 0.03, 0.1, 0.3]
+  reward:
+    infection: 10.0      # lambda1
+    cross_mult: 2.0      # cross-partition infections weighted x this
+    collateral: 1.0      # lambda2 (per benign flow restricted)
+    cost: 0.2            # lambda3 (per CPU-ms spent on optional actions)
+    change: 0.05         # lambda4 (anti-flapping)
+  collateral_sweep: [0.25, 1.0, 4.0]
+
+agent:
+  gamma: 0.9
+  hidden: 128
+  lr: 0.0005
+  batch: 512
+  buffer: 300000
+  episodes: 300
+  eps_start: 1.0
+  eps_end: 0.05
+  eps_decay_episodes: 200
+  target_sync: 250       # gradient steps
+  updates_per_step: 2
+  dueling: true
+
+eval:
+  n_seeds: 10
+  episodes_per_seed: 5
+  bootstrap: 2000
+  policies: [no_response, oracle, full_inspection, topk_tier0, darktrace_rule, partition_local,
+             source_only, fusion_rule, risk_mlp, block_all_boundary, centralised_gnn, ddqn]
+  threshold: 0.5
+
+tier2:
+  min_flag_share: 0.3    # device verdict = infected if >= this share of its window's flows is flagged
+
+profiling:
+  threads: 1             # emulate a single gateway core
+  repeats: 50
+  tier2_trees: 100

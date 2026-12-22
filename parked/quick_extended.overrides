@@ -1,0 +1,1 @@
+paths.work_dir=runs/quick data.pool_size_attack=20000 tier1.train_episodes=30 tier1.epochs=8 boundary.epochs=8 agent.episodes=12 agent.eps_decay_episodes=8 eval.n_seeds=2 eval.episodes_per_seed=2 eval.bootstrap=200 profiling.repeats=10 env.budget_frac=0.01 env.budget_frac_sweep=[0.002,0.01,0.1] eval.episodes_per_seed=4

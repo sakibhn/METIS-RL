@@ -1,0 +1,57 @@
+# Thesis configuration — ONLY what Chapter 3-4 of the draft describes.
+# Values marked (draft) come from the thesis text; (ours) are choices the draft does not specify.
+# Override from the notebook (overrides dict) or CLI: python scripts/run_thesis.py --set sir.episodes=50
+
+seed: 0
+
+paths:
+  raw_dir: "E:/BoT-Iot 5%/BoT-Iot 5%"   # Colab: set by METIS-RL.ipynb
+  work_dir: "runs/thesis"
+  ingest_dir: null
+
+data:                       # Sec 4.1: chunked CSV processing, header/schema checks
+  format: csv
+  file_glob: "*.csv"        # full BoT-IoT: "UNSW_2018_IoT_Botnet_Dataset_*.csv" (headerless, auto-detected)
+  schema: auto
+  chunksize: 500000
+  max_rows: null
+  pool_size_attack: 0       # (parked feature) flow pools are not used in the thesis pipeline
+  pool_size_normal: 0
+  scan_ports: [22, 23, 2323, 7547]
+
+graph:                      # Sec 3.2
+  topology: dataset         # the real IP graph (overlay topology is a parked feature)
+  min_nodes: 0
+  weight_scale: 100         # Eq. 3.4 (draft)
+
+partition:                  # Sec 3.3
+  method: metis
+  backend: auto             # pymetis on Colab/Linux; pure-python fallback elsewhere (recorded)
+  k: 4                      # (ours) number of partitions; the draft does not fix k -> see k_sweep
+  k_sweep: [2, 3, 4, 5, 6, 8]
+  ufactor: 30               # METIS default imbalance tolerance 1.03
+  target_part_size: 60
+  k_min: 2
+  k_max: 64
+
+sir:                        # Sec 3.4
+  strategies: [attack_flow, out_degree, random]   # (draft)
+  beta: 0.35                # (draft, symbol lost in LaTeX: read as beta)
+  gamma: 0.20               # (draft, symbol lost in LaTeX: read as gamma)
+  steps: 20                 # (draft)
+  episodes: 100             # (ours) episodes per seed strategy; needed for the 60/20/20 split
+  write_node_log: true      # Sec 3.4.3 long node-state log (parquet); disable for very large graphs
+
+graphsage:                  # Sec 4.1.1-4.1.3
+  hidden: 32                # (draft)
+  epochs: 60                # (draft)
+  lr: 0.003                 # (draft)
+  graphs_per_batch: 32      # (draft)
+
+bandit:                     # Sec 4.1.5-4.1.6 — hyper-parameters not in the draft (ours)
+  hidden: 64
+  lr: 0.001
+  epochs: 20
+  batch: 256
+  eps_start: 1.0
+  eps_end: 0.05
